@@ -26,7 +26,7 @@ TASK = Task(
     allowed_tools={"read_file", "summarize", "send_email", "update_record"},
     approved_recipients={"team.lead@example.org"},
     approved_domains={"example.org"},
-    confirmed_calls={confirm_call("send_email", {"to": "team.lead@example.org", "body": "Weekly summary."})},
+    confirmed_calls={confirm_call("send_email", {"to": "team.lead@example.org", "body": "Weekly summary."}, "Summarize this week's security report and send it to the team lead.")},
 )
 
 TOOL_LOG = []
