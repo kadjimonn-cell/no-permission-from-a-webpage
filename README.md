@@ -5,7 +5,7 @@
 Adjimon Kouatonou, MBA  
 MS Computer Science, AI and Machine Learning, Mercy University
 
-A small Python policy gate that checks every AI agent tool call before it runs. It was built for the Drawerrr AI prompt injection safety challenge, due December 25, 2026.
+A small Python policy gate that checks every AI agent tool call before it runs. It was built for the Drawerrr AI prompt injection safety challenge, due December 25, 2026. This is my own individual work, submitted as a Mercy University graduate student, and I retain ownership of it.
 
 ## Why I built it
 
