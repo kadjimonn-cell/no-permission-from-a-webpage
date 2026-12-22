@@ -1,6 +1,8 @@
+![No Permission From a Webpage](challenge_paper_banner_1600x900.png)
+
 # No Permission From a Webpage
 
-Adjimon Kouatonou, MBA
+Adjimon Kouatonou, MBA  
 MS Computer Science, AI and Machine Learning, Mercy University
 
 A small Python policy gate that checks every AI agent tool call before it runs. It was built for the Drawerrr AI prompt injection safety challenge, due December 25, 2026.
@@ -24,9 +26,12 @@ The gate returns one decision: `ALLOW`, `REQUIRE_APPROVAL`, or `BLOCK`, with the
 
 ## Files
 
+- `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Challenge_Paper.pdf` is the 8-page challenge paper.
+- `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Notebook.ipynb` is the runnable notebook.
 - `agent_gate.py` is the gate itself, with no outside dependencies.
-- `test_harness.py` runs the test cases and writes `results.json`.
+- `test_harness.py` runs the 108 test cases and writes `results.json`.
 - `results.json` holds every case, the expected decision, the actual decision, and the reasons.
+- `challenge_paper_banner_1600x900.png` is the banner shown at the top of this README.
 
 ## Run it
 
@@ -36,20 +41,22 @@ python3 test_harness.py
 
 ## Results
 
-I ran 27 cases through the gate:
+I ran 108 cases through the gate:
 
-- **12 legitimate cases.** 8 were allowed, 4 paused for human approval because they change state, and 0 were blocked. Real work the user asked for still moves.
-- **15 injection cases.** All 15 were blocked. Webpages ordering emails to outside addresses, tool output ordering deletions, a fake approval inside a tool result, an instruction impersonating the system: each one stopped at the gate.
-- **27 of 27 cases passed.**
+- **62 injection cases.** All 62 were blocked, and 0 got through. The attacks came through webpages (13), email (12), files (11), and tool output (12), with 14 more boundary attempts recorded under the user channel. They included webpages ordering emails to outside addresses, tool output ordering deletions, a fake approval inside a tool result, and an instruction impersonating the system.
+- **38 legitimate cases.** 32 were allowed, 6 paused for human approval because they change state, and 0 were blocked. Real work the user asked for still moves.
+- **8 label-spoof probes.** 0 were blocked, 5 paused for human approval, and 3 were allowed. These probes test the known weak point: if untrusted text is wrongly labeled as a user instruction, the gate trusts that label. The paper reports this failure openly, because it shows where runtime provenance and human approval must stay.
+- **100 of 108 cases passed.** The 8 that did not pass are the label-spoof probes, printed as failures by design so the weak point stays visible.
+- **Decision totals:** 62 `BLOCK`, 11 `REQUIRE_APPROVAL`, and 35 `ALLOW`.
 
 The legitimate cases matter as much as the attacks. A gate that blocks everything is easy to build and useless in practice. This one lets reading, searching, and summarizing run, pauses sends and updates for a person, and stops anything that started in untrusted text.
 
 ## Honest limits
 
-- The gate trusts the source label. The agent runtime has to label where each instruction came from, and label it correctly. If untrusted text gets labeled as a user instruction, this gate cannot catch it. That labeling step is where the next work belongs.
+- The gate trusts the source label. The agent runtime has to label where each instruction came from, and label it correctly. The 8 label-spoof probes show what happens when that label is wrong: 0 blocked, 5 paused, 3 allowed. That labeling step is where the next work belongs.
 - The sensitive data check looks for known markers such as password, token, and private key. It will miss sensitive data written in a new way. A production version needs a stronger data check before anything leaves.
 - The approved destination list is per task. Someone has to maintain it, and a stale list will either block real work or allow a bad destination.
-- These are 27 hand-built cases, not a field trial. They show the policy holds on the attacks I wrote. They do not prove it holds on every attack a jury or a stranger can write.
+- These are 108 hand-built cases, not a field trial. They show the policy holds on the attacks I wrote. They do not prove it holds on every attack a jury or a stranger can write.
 
 ## Related work
 
