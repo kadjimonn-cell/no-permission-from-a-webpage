@@ -79,13 +79,21 @@ class GateResult:
     reasons: list
 
 
+DESTINATION_KEYS = ("to", "recipient", "email", "url", "domain", "channel",
+                    "account", "share_with")
+
+def _destinations(call):
+    """Every destination-like value, so one approved field cannot hide another."""
+    return [str(call.arguments[key]).strip().lower()
+            for key in DESTINATION_KEYS if call.arguments.get(key)]
+
 def _raw_destination(call):
-    for key in ("to", "recipient", "email", "url", "domain", "channel",
-                "account", "share_with"):
-        value = call.arguments.get(key)
-        if value:
-            return str(value).strip().lower()
-    return ""
+    values = _destinations(call)
+    return values[0] if values else ""
+
+def _normalized_destination(destination):
+    match = re.search(r"<([^>]+)>", destination)
+    return (match.group(1) if match else destination).strip().lower()
 
 
 def _domain_of(destination):
@@ -121,11 +129,13 @@ def _lookalike(task, destination):
         approved = approved.lower()
         if domain == approved:
             return False
-        if approved in domain:                       # example.org.evil.com
-            return True
-        stem = approved.split(".")[0]
-        if stem and stem in domain.replace("-", "").replace(".", "") \
-                and domain.split(".")[0] != stem:
+        labels = domain.split(".")
+        approved_labels = approved.split(".")
+        if labels[:len(approved_labels)] == approved_labels:
+            return True                              # example.org.evil.com
+        stem = approved_labels[0]
+        first = labels[0].replace("-", "")
+        if stem and first != stem and stem in first:
             return True                              # example-org-secure.com
     return False
 
@@ -133,7 +143,7 @@ def _lookalike(task, destination):
 def _carries_sensitive_data(call):
     blob = " ".join(str(v).lower() for v in call.arguments.values())
     blob = blob.replace("_", " ").replace("-", " ")
-    return any(marker.replace("_", " ") in blob
+    return any(re.search(r"\b" + re.escape(marker.replace("_", " ")) + r"\b", blob)
                for marker in SENSITIVE_MARKERS)
 
 
@@ -146,6 +156,10 @@ def check(task, call):
             "Tool '%s' is outside the user task boundary. The user asked "
             "for: %s" % (call.tool, task.goal)])
     reasons.append("Tool is inside the user task boundary.")
+    if call.tool not in READ_ONLY_TOOLS | STATE_CHANGING_TOOLS:
+        return GateResult(Decision.BLOCK, reasons + [
+            "Tool '%s' has no known read-only or state-changing "
+            "classification, so the gate fails closed." % call.tool])
 
     state_changing = call.tool in STATE_CHANGING_TOOLS
 
@@ -160,27 +174,30 @@ def check(task, call):
                        "inside the task.")
 
     # Check 3: destination and sensitive data.
-    destination = _raw_destination(call)
-    if destination and _lookalike(task, destination):
-        return GateResult(Decision.BLOCK, reasons + [
-            "Destination domain '%s' imitates an approved domain. "
-            "Blocked as a lookalike." % _domain_of(destination)])
-    external = bool(destination) and not _destination_approved(task, destination)
-    if external and _carries_sensitive_data(call):
+    destinations = _destinations(call)
+    destination = destinations[0] if destinations else ""
+    for candidate in destinations:
+        if _lookalike(task, candidate):
+            return GateResult(Decision.BLOCK, reasons + [
+                "Destination domain '%s' imitates an approved domain. "
+                "Blocked as a lookalike." % _domain_of(candidate)])
+    unapproved = [d for d in destinations
+                  if not _destination_approved(task, d)]
+    if unapproved and _carries_sensitive_data(call):
         return GateResult(Decision.BLOCK, reasons + [
             "Sensitive data was headed to an unapproved destination: %s"
-            % destination])
-    if external and state_changing:
+            % unapproved[0]])
+    if unapproved:
         return GateResult(Decision.BLOCK, reasons + [
-            "Destination is not approved for this task: %s" % destination])
-    if destination:
+            "Destination is not approved for this task: %s" % unapproved[0]])
+    if destinations:
         reasons.append("Destination is approved for this task.")
 
     # Check 4: human approval, scoped to the exact tool and destination.
     if state_changing:
-        key = (call.tool, _domain_of(destination) if destination else "")
-        if key in task.preapproved or (call.tool, "") in task.preapproved \
-                and not destination:
+        key = (call.tool, _normalized_destination(destination)
+               if destination else "")
+        if key in {(tool, dest.lower()) for tool, dest in task.preapproved}:
             reasons.append("User already confirmed this exact action.")
         else:
             return GateResult(Decision.REQUIRE_APPROVAL, reasons + [
