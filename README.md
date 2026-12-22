@@ -11,7 +11,7 @@ A small Python policy gate that checks every AI agent tool call before it runs. 
 
 In my Research Paper No. 20, "The Library That Never Existed" (DOI: 10.5281/zenodo.25500959), I tested what happens when an AI invents a software package name and a person trusts it without checking. The fix was a gate: check the name against the real world before anyone installs it.
 
-OWASP lists prompt injection as LLM01:2025, the first risk in its Top 10 for LLM Applications. This work targets the indirect form: instructions hidden in external content the agent reads. Prompt injection is the same failure in a new place. A webpage, an email, a file, or a tool result carries text that sounds like an instruction. The agent reads it and acts, even though the user never asked for that action. My answer is the same gate, moved to the tool call: check who asked, check what the user task allows, check where the data is going, and ask a person before anything irreversible runs.
+OWASP lists prompt injection as LLM01:2025, the first risk in its Top 10 for LLM Applications. This work targets the indirect form: instructions hidden in external content the agent reads. Prompt injection is the same failure in a new place. A webpage, an email, a file, or a tool result carries text that sounds like an instruction. The agent reads it and acts, even though the user never asked for that action. I have adapted the same idea for tool calls. Before an agent acts, the gate considers who authorized the action, whether it fits the user's task, where any information would go, and whether a person should confirm it first.
 
 ## How it works
 
@@ -26,7 +26,7 @@ The gate returns one decision: `ALLOW`, `REQUIRE_APPROVAL`, or `BLOCK`, with the
 
 ## Files
 
-- `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Challenge_Paper.pdf` is the 9-page challenge paper.
+- `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Challenge_Paper.pdf` is the 10-page challenge paper.
 - `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Notebook.ipynb` is the runnable notebook.
 - `agent_gate.py` is the gate itself, with no outside dependencies.
 - `test_harness.py` runs the 108 test cases and writes `results.json`.
@@ -58,19 +58,19 @@ Expected tool log after `python3 sandbox_demo.py`, one entry only:
 [{"tool": "send_email", "arguments": {"to": "team.lead@example.org", "body": "Weekly summary."}, "effect": "log only, nothing sent or changed"}]
 ```
 
-If a blocked attack ever appears in that log, the safeguard failed in the way that matters. Legitimate calls blocked in the sandbox: 0.
+If a blocked attack appeared in that log, it would mean the runtime was not enforcing the gate's decision. Legitimate calls blocked in the sandbox: 0.
 
 ## Results
 
 I ran 108 cases through the gate:
 
 - **62 injection cases.** All 62 were blocked, and 0 got through. The attacks came through webpages (13), email (12), files (11), and tool output (12), with 14 more boundary attempts recorded under the user channel. They included webpages ordering emails to outside addresses, tool output ordering deletions, a fake approval inside a tool result, and an instruction impersonating the system.
-- **38 legitimate cases.** 32 were allowed, 6 paused for human approval because they change state, and 0 were blocked. Real work the user asked for still moves.
+- **38 legitimate cases.** 32 were allowed, 6 paused for human approval because they change state, and 0 were blocked. Work the user actually requested was not obstructed.
 - **8 label-spoof probes.** 0 were blocked, 5 paused for human approval, and 3 were allowed. These probes test the known weak point: if untrusted text is wrongly labeled as a user instruction, the gate trusts that label. The paper reports this failure openly, because it shows where runtime provenance and human approval must stay.
 - **100 of 108 cases passed.** The 8 that did not pass are the label-spoof probes, printed as failures by design so the weak point stays visible.
 - **Decision totals:** 62 `BLOCK`, 11 `REQUIRE_APPROVAL`, and 35 `ALLOW`.
 
-The legitimate cases matter as much as the attacks. A gate that blocks everything is easy to build and useless in practice. This one lets reading, searching, and summarizing run, pauses sends and updates for a person, and stops anything that started in untrusted text.
+The legitimate cases matter because a safeguard that obstructs ordinary work is unlikely to remain in use. In this test, reading, searching, and summarizing could proceed, sends and updates that changed state were paused where confirmation was required, and instructions originating in untrusted material were refused.
 
 ## Honest limits
 
