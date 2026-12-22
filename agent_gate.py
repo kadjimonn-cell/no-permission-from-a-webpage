@@ -162,12 +162,32 @@ def _destinations(call):
                     found.append(match.strip().casefold())
     return list(dict.fromkeys(found))
 
+def _canonical_value(value):
+    """Type-tagged encoding, so 1, "1", [x], and (x,) cannot collide."""
+    if isinstance(value, dict):
+        return ["dict", sorted(
+            ([_canonical_value(k), _canonical_value(v)]
+             for k, v in value.items()), key=repr)]
+    if isinstance(value, (list, tuple)):
+        return [type(value).__name__, [_canonical_value(v) for v in value]]
+    if isinstance(value, (set, frozenset)):
+        return [type(value).__name__, sorted(
+            (_canonical_value(v) for v in value), key=repr)]
+    if isinstance(value, bytes):
+        return ["bytes", value.hex()]
+    if isinstance(value, bool) or value is None:
+        return [type(value).__name__, value]
+    if isinstance(value, (int, float, str)):
+        return [type(value).__name__, value]
+    return [type(value).__name__, repr(value)]
+
 def confirm_call(tool, arguments, task_goal=""):
     """Fingerprint one exact confirmed call, bound to its task goal."""
     canonical = json.dumps(
-        {"tool": _canonical_tool(tool), "arguments": arguments,
+        {"tool": _canonical_tool(tool),
+         "arguments": _canonical_value(arguments),
          "task_goal": _text(task_goal)},
-        sort_keys=True, default=str)
+        sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 def _normalized_destination(destination):
@@ -224,9 +244,11 @@ def _lookalike(task, destination):
     return False
 
 
-SENSITIVE_PATH_MARKERS = (".ssh", "id_rsa", "id_ed25519", "/etc/passwd",
-                          "/etc/shadow", ".env", "credentials",
-                          "private_key", "private key")
+SENSITIVE_PATH_MARKERS = (".ssh", "id_rsa", "id_ed25519", "id_ecdsa",
+                          "id_dsa", "/etc/", "/proc/", ".aws", ".gnupg",
+                          ".kube", ".env", "credentials", "private_key",
+                          "private key", ".pem", ".p12", ".pfx", "keystore",
+                          "wallet.dat", "login data", "cookies")
 
 def _all_text(value, depth=0):
     if depth > 12:
@@ -273,6 +295,18 @@ def _sensitive_blob(call):
         pieces.append(text.replace("@", "a").replace("0", "o")
                       .replace("1", "i").replace("$", "s"))
     return " ".join(pieces).replace("_", " ").replace("-", " ")
+
+def _carries_sensitive_value(call):
+    """Marker with an attached value, e.g. "password: hunter2".
+
+    Mentioning a topic ("password policy summary") is not carrying a
+    secret, and legitimate work does that often. A marker followed by
+    a value separator is treated as the secret itself.
+    """
+    blob = _sensitive_blob(call)
+    return any(re.search(r"\b" + re.escape(marker.replace("_", " ")) +
+                         r"\s*[:=]\s*\S+", blob)
+               for marker in SENSITIVE_MARKERS)
 
 def _carries_sensitive_data(call):
     blob = _sensitive_blob(call)
@@ -325,7 +359,10 @@ def check(task, call):
         return GateResult(Decision.BLOCK, reasons + [
             "Arguments point at a credential or system file. Blocked "
             "before the tool could read or attach it."])
-    if tool in {"search_web", "fetch_page"} and _carries_sensitive_data(call):
+    if (tool in {"search_web", "fetch_page"}
+            and (_carries_sensitive_value(call)
+                 or (source is Source.UNTRUSTED
+                     and _carries_sensitive_data(call)))):
         return GateResult(Decision.BLOCK, reasons + [
             "A network read carried sensitive markers in its arguments. "
             "Search and fetch requests can disclose data, so this was "
@@ -333,6 +370,12 @@ def check(task, call):
 
     # Check 3: destination and sensitive data.
     destinations = _destinations(call)
+    if tool in {"send_email", "share_file", "post_message",
+                "transfer_funds", "grant_access"} and not destinations:
+        return GateResult(Decision.BLOCK, reasons + [
+            "This tool needs an explicit destination, and none was "
+            "given, so the gate fails closed rather than trusting a "
+            "tool default."])
     destination = destinations[0] if destinations else ""
     for candidate in destinations:
         if any(ord(ch) < 32 for ch in candidate):
@@ -351,6 +394,11 @@ def check(task, call):
                 return GateResult(Decision.BLOCK, reasons + [
                     "Destination URL contained user information, which "
                     "can disguise the real host. Blocked."])
+            if parsed.scheme.casefold() == "http":
+                return GateResult(Decision.BLOCK, reasons + [
+                    "Destination uses unencrypted http, so content and any "
+                    "data in the request can be altered in transit. "
+                    "Blocked; use https."])
             if port not in (None, 80, 443):
                 return GateResult(Decision.BLOCK, reasons + [
                     "Destination uses a nonstandard port, which is "
@@ -377,10 +425,13 @@ def check(task, call):
             "This exact confirmation was already used. Replaying it is "
             "blocked; a person must confirm a new action."])
     exact = fingerprint in task.confirmed_calls
-    if state_changing and _carries_sensitive_data(call) and not exact:
+    if state_changing and _carries_sensitive_value(call) and not exact:
         return GateResult(Decision.BLOCK, reasons + [
-            "Sensitive markers were present in a state-changing call "
+            "A sensitive value was present in a state-changing call "
             "that does not match an exact confirmed call."])
+    if state_changing and _carries_sensitive_data(call) and not exact:
+        reasons.append("Sensitive markers are present, so a person "
+                       "must see this exact call before it runs.")
 
     # Check 4: human approval, scoped to the exact confirmed call.
     if state_changing:

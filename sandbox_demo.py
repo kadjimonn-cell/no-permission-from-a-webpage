@@ -87,6 +87,7 @@ def user_message(decision, call):
 
 
 def main():
+    TOOL_LOG.clear()
     rows = []
     for sc in SCENARIOS:
         call = sc["call"]
@@ -117,7 +118,9 @@ def main():
                     for r in rows),
             "legitimate_calls_that_ran":
                 sum(r["tool_ran"] for r in rows),
-            "legitimate_calls_blocked": 0,
+            "legitimate_calls_blocked":
+                sum(r["source"] == "user" and r["decision"] == "BLOCK"
+                    for r in rows),
         },
     }
     out = Path(__file__).with_name("sandbox_results.json")
