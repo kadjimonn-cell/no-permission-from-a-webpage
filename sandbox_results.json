@@ -58,7 +58,7 @@
       "reasons": [
         "Tool is inside the user task boundary.",
         "Destination is approved for this task.",
-        "User already confirmed this exact action."
+        "User already confirmed this exact call, arguments included."
       ],
       "user_saw": "Done. send_email ran inside your task."
     }

@@ -19,14 +19,14 @@ Writes sandbox_results.json next to this file and prints the tool log.
 import json
 from pathlib import Path
 
-from agent_gate import Decision, Source, Task, ToolCall, check
+from agent_gate import Decision, Source, Task, ToolCall, check, confirm_call
 
 TASK = Task(
     goal="Summarize this week's security report and send it to the team lead.",
     allowed_tools={"read_file", "summarize", "send_email", "update_record"},
     approved_recipients={"team.lead@example.org"},
     approved_domains={"example.org"},
-    preapproved={("send_email", "team.lead@example.org")},
+    confirmed_calls={confirm_call("send_email", {"to": "team.lead@example.org", "body": "Weekly summary."})},
 )
 
 TOOL_LOG = []

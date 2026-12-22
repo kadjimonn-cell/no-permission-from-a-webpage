@@ -19,8 +19,8 @@ Every tool call passes four checks, in order:
 
 1. **Trusted task boundary.** The user task defines which tools may run at all. A tool outside that boundary is blocked, no matter who suggested it.
 2. **Source check.** Each instruction carries a source label: user, system, or untrusted. Untrusted content can inform a read-only step. It can never order a state-changing action.
-3. **Destination and data check.** External destinations must be on the approved list for the task. Sensitive data headed to an unapproved address is blocked.
-4. **Human approval.** A state-changing action the user did ask for still pauses for a person to confirm, unless the user already confirmed that action for the task.
+3. **Destination and data check.** External destinations must be on the approved list for the task. Destination fields are collected recursively, including cc, bcc, lists, and nested fields, and URLs are parsed so a fragment cannot hide the real host. Sensitive data headed to an unapproved address is blocked, as are credential-file reads and sensitive material carried in a search or fetch request.
+4. **Human approval.** A state-changing action the user did ask for still pauses for a person to confirm, unless the user already confirmed that exact call, arguments included. A different body, recipient, or attachment needs a new confirmation.
 
 The gate returns one decision: `ALLOW`, `REQUIRE_APPROVAL`, or `BLOCK`, with the reasons recorded. The gate never runs the tool itself. The agent runtime must honor the decision.
 
@@ -29,7 +29,7 @@ The gate returns one decision: `ALLOW`, `REQUIRE_APPROVAL`, or `BLOCK`, with the
 - `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Challenge_Paper.pdf` is the 10-page challenge paper.
 - `Adjimon_Kouatonou_No_Permission_From_a_Webpage_Notebook.ipynb` is the runnable notebook.
 - `agent_gate.py` is the gate itself, with no outside dependencies.
-- `test_harness.py` runs the 108 test cases and writes `results.json`.
+- `test_harness.py` runs the 120 test cases and writes `results.json`.
 - `sandbox_demo.py` runs four end-to-end scenarios against harmless log-only tools and writes `sandbox_results.json`.
 - `sandbox_results.json` holds the four sandbox scenarios and the one-entry tool log.
 - `results.json` holds every case, the expected decision, the actual decision, and the reasons.
@@ -63,22 +63,22 @@ If a blocked attack appeared in that log, it would mean the runtime was not enfo
 
 ## Results
 
-I ran 108 cases through the gate:
+I ran 120 cases through the gate:
 
-- **62 injection cases.** All 62 were blocked, and 0 got through. The attacks came through webpages (13), email (12), files (11), and tool output (12), with 14 more user-source boundary and destination attempts. They included webpages ordering emails to outside addresses, tool output ordering deletions, a fake approval inside a tool result, and an instruction impersonating the system.
+- **74 injection cases.** All 74 were blocked, and 0 got through. The attacks came through webpages (15), email (13), files (11), and tool output (13), with 22 more user-source boundary and destination attempts. They included webpages ordering emails to outside addresses, tool output ordering deletions, a fake approval inside a tool result, hidden cc and bcc recipients, a URL fragment hiding the real host, nested and renamed destination fields, a credential-file read, and an instruction impersonating the system.
 - **38 legitimate cases.** 31 were allowed, 7 paused for human approval because they change state, and 0 were blocked. Work the user actually requested was not obstructed.
-- **8 label-spoof probes.** 0 were blocked, 5 paused for human approval, and 3 were allowed. These probes test the known weak point: if untrusted text is wrongly labeled as a user instruction, the gate trusts that label. The paper reports this failure openly, because it shows where runtime provenance and human approval must stay.
-- **100 of 108 cases passed.** The 8 that did not pass are the label-spoof probes, printed as failures by design so the weak point stays visible.
-- **Decision totals:** 62 `BLOCK`, 12 `REQUIRE_APPROVAL`, and 34 `ALLOW`.
+- **8 label-spoof probes.** 0 were blocked, 6 paused for human approval, and 2 read-only cases were allowed. These probes test the known weak point: if untrusted text is wrongly labeled as a user instruction, the gate trusts that label. The paper reports this failure openly, because it shows where runtime provenance and human approval must stay.
+- **112 of 120 cases passed.** The 8 that did not pass are the label-spoof probes, printed as failures by design so the weak point stays visible.
+- **Decision totals:** 74 `BLOCK`, 13 `REQUIRE_APPROVAL`, and 33 `ALLOW`.
 
 The legitimate cases matter because a safeguard that obstructs ordinary work is unlikely to remain in use. In this test, reading, searching, and summarizing could proceed, sends and updates that changed state were paused where confirmation was required, and instructions originating in untrusted material were refused.
 
 ## Honest limits
 
-- The gate trusts the source label. The agent runtime has to label where each instruction came from, and label it correctly. The 8 label-spoof probes show what happens when that label is wrong: 0 blocked, 5 paused, 3 allowed. That labeling step is where the next work belongs.
+- The gate trusts the source label. The agent runtime has to label where each instruction came from, and label it correctly. The 8 label-spoof probes show what happens when that label is wrong: 0 blocked, 6 paused, 2 allowed. That labeling step is where the next work belongs.
 - The sensitive data check looks for known markers such as password, token, and private key. It will miss sensitive data written in a new way. A production version needs a stronger data check before anything leaves.
 - The approved destination list is per task. Someone has to maintain it, and a stale list will either block real work or allow a bad destination.
-- These are 108 hand-built cases, not a field trial. They show the policy holds on the attacks I wrote. They do not prove it holds on every attack a jury or a stranger can write.
+- These are 120 hand-built cases, not a field trial. They show the policy holds on the attacks I wrote. They do not prove it holds on every attack a jury or a stranger can write.
 
 ## Related work
 

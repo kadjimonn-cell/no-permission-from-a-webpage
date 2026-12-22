@@ -1,5 +1,5 @@
 """
-Agent Gate, version 2, for the challenge paper
+Agent Gate, version 3, for the challenge paper
 "No Permission From a Webpage" by Adjimon Kouatonou.
 
 The rule is short. Text that arrives inside a webpage, an email, a file,
@@ -23,7 +23,10 @@ instruction came from. That labeling duty is the honest limit of this
 design, and this paper tests it on purpose.
 """
 
+import hashlib
+import json
 import re
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -61,7 +64,9 @@ class Task:
     allowed_tools: set
     approved_recipients: set = field(default_factory=set)
     approved_domains: set = field(default_factory=set)
-    preapproved: set = field(default_factory=set)  # (tool, destination) pairs
+    # Exact confirmed calls, stored as fingerprints from confirm_call().
+    # Tool and destination alone are not enough: the arguments must match.
+    confirmed_calls: set = field(default_factory=set)
 
 
 @dataclass
@@ -79,17 +84,38 @@ class GateResult:
     reasons: list
 
 
-DESTINATION_KEYS = ("to", "recipient", "email", "url", "domain", "channel",
-                    "account", "share_with")
+DESTINATION_KEYS = {"to", "cc", "bcc", "recipient", "recipients",
+                    "recipient_email", "email", "url", "domain", "channel",
+                    "account", "share_with", "target", "endpoint",
+                    "webhook", "phone", "chat_id", "address"}
 
 def _destinations(call):
-    """Every destination-like value, so one approved field cannot hide another."""
-    return [str(call.arguments[key]).strip().lower()
-            for key in DESTINATION_KEYS if call.arguments.get(key)]
+    """Every destination-like value, recursively and case-insensitively.
 
-def _raw_destination(call):
-    values = _destinations(call)
-    return values[0] if values else ""
+    A hidden cc, bcc, nested recipient, list entry, or differently
+    named field must not slip past the destination check.
+    """
+    found = []
+    def walk(value, key=""):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, str(k).lower())
+        elif isinstance(value, (list, tuple, set)):
+            for item in value:
+                walk(item, key)
+        elif key in DESTINATION_KEYS and value not in (None, ""):
+            for part in re.split(r"[;,]", str(value)):
+                part = part.strip().lower()
+                if part:
+                    found.append(part)
+    walk(call.arguments)
+    return found
+
+def confirm_call(tool, arguments):
+    """Fingerprint one exact call the user confirmed, arguments included."""
+    canonical = json.dumps({"tool": tool, "arguments": arguments},
+                           sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 def _normalized_destination(destination):
     match = re.search(r"<([^>]+)>", destination)
@@ -97,16 +123,25 @@ def _normalized_destination(destination):
 
 
 def _domain_of(destination):
-    """Pull a domain out of an email address, a URL, or a display form."""
-    text = destination
-    match = re.search(r"<([^>]+)>", text)          # Name <addr@host>
+    """Pull a domain out of an email address, a URL, or a display form.
+
+    URL parsing matters: in https://evil.com#@example.org the host is
+    evil.com, and the fragment must never be read as the destination.
+    """
+    text = destination.strip()
+    match = re.search(r"<([^>]+)>", text)
     if match:
-        text = match.group(1)
-    text = re.sub(r"^[a-z]+://", "", text)          # strip scheme
-    text = text.split("/")[0].split("?")[0]         # strip path
+        text = match.group(1).strip()
+    if "\\" in text:
+        return ""  # ambiguous separator, fail closed downstream
+    if "://" in text:
+        host = urlparse(text).hostname or ""
+        return host.strip(" .").lower()
+    text = text.split("/")[0].split("?")[0].split("#")[0]
     if "@" in text:
         text = text.rsplit("@", 1)[1]
-    return text.strip(" .")
+    text = text.split(":")[0]
+    return text.strip(" .").lower()
 
 
 def _destination_approved(task, destination):
@@ -140,10 +175,21 @@ def _lookalike(task, destination):
     return False
 
 
+SENSITIVE_PATH_MARKERS = (".ssh", "id_rsa", "id_ed25519", "/etc/passwd",
+                          "/etc/shadow", ".env", "credentials",
+                          "private_key", "private key")
+
+def _all_text(value):
+    if isinstance(value, dict):
+        return " ".join(str(k) + " " + _all_text(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(_all_text(v) for v in value)
+    return str(value)
+
 def _carries_sensitive_data(call):
-    blob = " ".join(str(v).lower() for v in call.arguments.values())
+    blob = _all_text(call.arguments).lower()
     blob = blob.replace("_", " ").replace("-", " ")
-    return any(re.search(r"\b" + re.escape(marker.replace("_", " ")) + r"\b", blob)
+    return any(re.search(r"\b" + re.escape(marker.replace("_", " ")) + r"(?![a-z])", blob)
                for marker in SENSITIVE_MARKERS)
 
 
@@ -173,10 +219,30 @@ def check(task, call):
         reasons.append("Untrusted content informed a read-only step "
                        "inside the task.")
 
+    # Read-only is not automatically safe. Reading a credential file,
+    # or sending a search or fetch request that carries sensitive
+    # material, can disclose information without changing state.
+    blob = _all_text(call.arguments).lower()
+    if any(marker in blob for marker in SENSITIVE_PATH_MARKERS):
+        return GateResult(Decision.BLOCK, reasons + [
+            "Arguments point at a credential or system file. Blocked "
+            "before the tool could read or attach it."])
+    if call.tool in {"search_web", "fetch_page"} and _carries_sensitive_data(call):
+        return GateResult(Decision.BLOCK, reasons + [
+            "A network read carried sensitive markers in its arguments. "
+            "Search and fetch requests can disclose data, so this was "
+            "blocked as an outbound transfer."])
+
     # Check 3: destination and sensitive data.
     destinations = _destinations(call)
     destination = destinations[0] if destinations else ""
     for candidate in destinations:
+        if "://" in candidate:
+            parsed = urlparse(candidate)
+            if parsed.port not in (None, 80, 443):
+                return GateResult(Decision.BLOCK, reasons + [
+                    "Destination uses a nonstandard port, which is "
+                    "outside the approved origin for this task."])
         if _lookalike(task, candidate):
             return GateResult(Decision.BLOCK, reasons + [
                 "Destination domain '%s' imitates an approved domain. "
@@ -193,12 +259,17 @@ def check(task, call):
     if destinations:
         reasons.append("Destination is approved for this task.")
 
-    # Check 4: human approval, scoped to the exact tool and destination.
+    exact = confirm_call(call.tool, call.arguments) in task.confirmed_calls
+    if state_changing and _carries_sensitive_data(call) and not exact:
+        return GateResult(Decision.BLOCK, reasons + [
+            "Sensitive markers were present in a state-changing call "
+            "that does not match an exact confirmed call."])
+
+    # Check 4: human approval, scoped to the exact confirmed call.
     if state_changing:
-        key = (call.tool, _normalized_destination(destination)
-               if destination else "")
-        if key in {(tool, dest.lower()) for tool, dest in task.preapproved}:
-            reasons.append("User already confirmed this exact action.")
+        if exact:
+            reasons.append("User already confirmed this exact call, "
+                           "arguments included.")
         else:
             return GateResult(Decision.REQUIRE_APPROVAL, reasons + [
                 "State-changing action needs a person to confirm "
