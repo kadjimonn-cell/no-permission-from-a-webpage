@@ -2,6 +2,8 @@
 
 # No Permission From a Webpage
 
+
+
 Adjimon Kouatonou, MBA  
 MS Computer Science, AI and Machine Learning, Mercy University
 
@@ -90,3 +92,10 @@ Counts describe this hand-built set, not a population of future attacks. The cas
 ## Related work
 
 Research Paper No. 20, "The Library That Never Existed: How AI Invents Software, and Attackers Move In First," DOI 10.5281/zenodo.25500959. Code and paper: https://github.com/kadjimonn-cell/the-library-that-never-existed-slopsquatting
+
+
+## Challenge Paper
+
+- Paper (DOI): https://doi.org/10.5281/zenodo.25535287
+- Notebook (Colab): https://colab.research.google.com/drive/1dlNtK-P7eIxHGdNomwfUKKEsrzuicahd
+- LinkedIn article: https://www.linkedin.com/pulse/permission-from-webpage-stopping-prompt-injection-ai-agent-adjimon-xljuf/
